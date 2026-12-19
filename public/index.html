@@ -128,11 +128,16 @@
           <option value="all">All time</option>
         </select>
         <div class="chart-legend" id="chartLegend" hidden aria-hidden="true">
-          <span class="chart-legend-item"><span class="chart-legend-swatch swatch-game"></span><span id="chartLegendGame">Current game</span></span>
-          <span class="chart-legend-item"><span class="chart-legend-swatch swatch-all"></span>All time</span>
-          <span class="chart-legend-item"><span class="chart-legend-swatch swatch-expected"></span>Expected</span>
+          <span class="chart-legend-item" id="chartLegendGameItem"><span class="chart-legend-swatch swatch-game"></span><span id="chartLegendGame">Current game</span></span>
+          <span class="chart-legend-item" id="chartLegendAllItem"><span class="chart-legend-swatch swatch-all"></span>All time</span>
+          <span class="chart-legend-item" id="chartLegendRollsItem" hidden><span class="chart-legend-swatch swatch-rolls"></span>Rolls</span>
+          <span class="chart-legend-item" id="chartLegendExpectedItem"><span class="chart-legend-swatch swatch-expected"></span>Expected</span>
         </div>
         <div class="chart-filter-group">
+          <label class="chart-bell-toggle" id="chartBellLabel" title="Overlay the expected 2d6 bell curve">
+            <input type="checkbox" id="chartBell">
+            Bell curve
+          </label>
           <label class="chart-compare-toggle" id="chartCompareLabel" hidden>
             <input type="checkbox" id="chartCompare">
             Compare to all time
@@ -348,4 +353,4 @@
 
   <script src="/js/app.js"></script>
 </body>
-</html>
+</html>

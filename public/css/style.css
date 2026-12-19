@@ -1565,6 +1565,15 @@ select.chart-scope-select {
   border-top-width: 2px;
 }
 
+.chart-legend-item[hidden] {
+  display: none;
+}
+
+.chart-legend-swatch.swatch-rolls {
+  border-color: rgba(61, 139, 253, 0.95);
+  border-top-width: 3px;
+}
+
 .chart-legend-swatch.swatch-expected {
   border-color: rgba(160, 174, 196, 0.75);
   border-top-width: 2px;

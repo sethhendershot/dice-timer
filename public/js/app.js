@@ -1112,6 +1112,7 @@
         borderWidth: 2,
         tension: 0.35,
         fill: true,
+        order: 1,
       };
     }
     return {
@@ -1121,6 +1122,7 @@
       borderColor: borderColors,
       borderWidth: 1,
       borderRadius: 4,
+      order: 1,
     };
   }
 
@@ -1205,9 +1207,97 @@
     box.disabled = isAll;
     label.classList.toggle('disabled', isAll);
     label.title = isAll ? 'Pick a game to compare against all time' : '';
-    const comparing = isLine && !isAll && box.checked;
-    $('chartLegend').hidden = !comparing;
-    return comparing;
+    return isLine && !isAll && box.checked;
+  }
+
+  // --- Bell curve layer (standalone expected 2d6 overlay) ---
+
+  const CHART_BELL_KEY = 'diceTimer.chartBellCurve';
+  const BELL_COLOR = 'rgba(226, 232, 240, 0.9)';
+
+  function readChartBellPref() {
+    try {
+      return localStorage.getItem(CHART_BELL_KEY) === '1';
+    } catch (err) {
+      return false;
+    }
+  }
+
+  function saveChartBellPref(on) {
+    try {
+      localStorage.setItem(CHART_BELL_KEY, on ? '1' : '0');
+    } catch (err) {
+      // Storage unavailable; the checkbox still works for this visit.
+    }
+  }
+
+  function bellCurveOn() {
+    return Boolean($('chartBell')?.checked);
+  }
+
+  // Expected roll counts for a scope: total * (6 - |7 - v|) / 36. Zero rolls gives all zeros.
+  function expectedCountsFor(total) {
+    return CATAN_VALUES.map((v) => (total * (6 - Math.abs(7 - v))) / 36);
+  }
+
+  function formatExpected(n) {
+    return Number.isInteger(n) ? String(n) : n.toFixed(1);
+  }
+
+  function buildBellDataset(scoped, asPercent) {
+    const expected = expectedCountsFor(scoped.length);
+    return {
+      type: 'line',
+      label: 'Expected',
+      data: asPercent ? EXPECTED_PCT.slice() : expected,
+      expectedCounts: expected,
+      borderColor: BELL_COLOR,
+      backgroundColor: BELL_COLOR,
+      borderDash: [6, 5],
+      borderWidth: 2.5,
+      fill: false,
+      tension: 0.4,
+      pointRadius: 2.5,
+      pointHoverRadius: 5,
+      pointBackgroundColor: BELL_COLOR,
+      pointBorderColor: '#162030',
+      pointBorderWidth: 1,
+      order: 0,
+    };
+  }
+
+  function bellTooltipLabel(item, total) {
+    if (item.dataset.label === 'Expected') {
+      const exp = item.dataset.expectedCounts[item.dataIndex];
+      return ' Expected: ' + formatExpected(exp) + ' (' + EXPECTED_PCT[item.dataIndex].toFixed(1) + '%)';
+    }
+    const n = item.raw;
+    const pct = (total ? (n / total) * 100 : 0).toFixed(1);
+    return ' ' + n + ' time' + (n === 1 ? '' : 's') + ' (' + pct + '%)';
+  }
+
+  function bellChartOptions() {
+    const options = chartOptions();
+    options.interaction = { mode: 'index', intersect: false };
+    options.plugins.tooltip = {
+      callbacks: {
+        title: (items) => 'Rolled ' + items[0].label,
+        // Read the live total from the chart so scope changes stay accurate.
+        label: (item) => bellTooltipLabel(item, (item.chart.data.datasets[0].data || []).reduce((a, b) => a + Number(b || 0), 0)),
+      },
+    };
+    return options;
+  }
+
+  function syncChartLegend(comparing, bell) {
+    const legend = $('chartLegend');
+    const show = comparing || bell;
+    legend.hidden = !show;
+    legend.setAttribute('aria-hidden', show ? 'false' : 'true');
+    $('chartLegendGameItem').hidden = !comparing;
+    $('chartLegendAllItem').hidden = !comparing;
+    $('chartLegendRollsItem').hidden = comparing || !bell;
+    $('chartLegendExpectedItem').hidden = !bell;
   }
 
   function compareSeriesLabel() {
@@ -1286,7 +1376,7 @@
     ];
   }
 
-  function compareChartOptions() {
+  function compareChartOptions(scoped) {
     const options = chartOptions();
     options.animation = { duration: 650, easing: 'easeOutCubic' };
     options.interaction = { mode: 'index', intersect: false };
@@ -1296,7 +1386,11 @@
         label: (item) => {
           const pct = `${item.raw.toFixed(1)}%`;
           const counts = item.dataset.counts;
-          if (!counts) return ` ${item.dataset.label}: ${pct}`;
+          if (!counts) {
+            if (!scoped) return ` ${item.dataset.label}: ${pct}`;
+            const exp = (scoped.length * (6 - Math.abs(7 - CATAN_VALUES[item.dataIndex]))) / 36;
+            return ` ${item.dataset.label}: ${pct} (${formatExpected(exp)} roll${exp === 1 ? '' : 's'})`;
+          }
           const n = counts[item.dataIndex];
           return ` ${item.dataset.label}: ${pct} (${n} roll${n === 1 ? '' : 's'})`;
         },
@@ -1318,38 +1412,52 @@
     const data = CATAN_VALUES.map((v) => counts[v]);
     const type = getChartType();
     const comparing = syncChartCompareControls(type);
+    const bell = bellCurveOn();
+    syncChartLegend(comparing, bell);
 
-    if (comparing) {
-      $('chartLegendGame').textContent = compareSeriesLabel();
-      if (rollChart) rollChart.destroy();
-      rollChart = new Chart($('rollChart').getContext('2d'), {
-        type: 'line',
-        data: { labels, datasets: buildCompareDatasets(scoped) },
-        options: compareChartOptions(),
-      });
-      rollChart.$compare = true;
-      return;
-    }
-
-    if (rollChart && (rollChart.config.type !== type || rollChart.$compare)) {
+    // Signature of the chart structure; rebuild only when type, compare or bell layer changes.
+    const signature = (comparing ? 'compare' : type) + (bell ? '|bell' : '|nobell');
+    if (rollChart && rollChart.$signature !== signature) {
       rollChart.destroy();
       rollChart = null;
     }
 
+    if (comparing) {
+      $('chartLegendGame').textContent = compareSeriesLabel();
+      const datasets = buildCompareDatasets(scoped).filter((ds) => bell || ds.label !== 'Expected');
+      if (!rollChart) {
+        rollChart = new Chart($('rollChart').getContext('2d'), {
+          type: 'line',
+          data: { labels, datasets },
+          options: compareChartOptions(scoped),
+        });
+        rollChart.$signature = signature;
+        rollChart.$compare = true;
+        return;
+      }
+      rollChart.data.datasets = datasets;
+      rollChart.options = compareChartOptions(scoped);
+      rollChart.update();
+      return;
+    }
+
+    const datasets = [buildChartDataset(data, type)];
+    if (bell) datasets.push(buildBellDataset(scoped, false));
+    const options = bell ? bellChartOptions(scoped.length) : chartOptions();
+
     if (!rollChart) {
       rollChart = new Chart($('rollChart').getContext('2d'), {
         type,
-        data: {
-          labels,
-          datasets: [buildChartDataset(data, type)],
-        },
-        options: chartOptions(),
+        data: { labels, datasets },
+        options,
       });
+      rollChart.$signature = signature;
       return;
     }
 
     rollChart.data.datasets[0].data = data;
-    rollChart.update('none');
+    if (bell) rollChart.data.datasets[1] = datasets[1];
+    rollChart.update(bell ? undefined : 'none');
   }
 
   function diceSvg(face) {
@@ -1883,6 +1991,11 @@
       saveChartComparePref(e.target.checked);
       updateChart();
     });
+    $('chartBell').checked = readChartBellPref();
+    $('chartBell').addEventListener('change', (e) => {
+      saveChartBellPref(e.target.checked);
+      updateChart();
+    });
 
     $('addTurnPlayer').addEventListener('click', async () => {
       const id = $('turnOrderPlayer').value;
@@ -1958,4 +2071,4 @@
   }
 
   document.addEventListener('DOMContentLoaded', init);
-})();
+})();
