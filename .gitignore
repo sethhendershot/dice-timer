@@ -1,7 +1,3 @@
 node_modules/
 terminals/
 .playwright-mcp/
-data/games.json
-data/players.json
-data/rolls.json
-data/winners.json
