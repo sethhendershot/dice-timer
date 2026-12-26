@@ -322,6 +322,9 @@ app.post('/api/games', (req, res) => {
     endedAt: null,
     pointGoal,
     playerOrder: cleanPlayerOrder(req.body && req.body.playerOrder),
+    longestRoadPlayerId: null,
+    largestArmyPlayerId: null,
+    coastToCoastPlayerId: null,
   };
   data.games.push(game);
   data.currentGameId = game.id;
@@ -347,7 +350,7 @@ app.patch('/api/games/:id/goal', (req, res) => {
 app.patch('/api/games/:id/awards', (req, res) => {
   const body = req.body || {};
   const updates = {};
-  for (const field of ['longestRoadPlayerId', 'largestArmyPlayerId']) {
+  for (const field of ['longestRoadPlayerId', 'largestArmyPlayerId', 'coastToCoastPlayerId']) {
     if (body[field] === undefined) continue;
     const holder = parseAwardHolder(body[field]);
     if (holder.error) {

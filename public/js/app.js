@@ -47,6 +47,7 @@
   const AWARDS = [
     { key: 'longestRoad', field: 'longestRoadPlayerId', label: 'Longest Road', short: 'LR' },
     { key: 'largestArmy', field: 'largestArmyPlayerId', label: 'Largest Army', short: 'LA' },
+    { key: 'coastToCoast', field: 'coastToCoastPlayerId', label: 'Coast to Coast', short: 'C2C' },
   ];
   let rollChart = null;
 
@@ -819,8 +820,7 @@
               <th title="Settlements on the board">Settl.</th>
               <th>Cities</th>
               <th title="Victory point cards">VP</th>
-              <th title="Longest Road (+${AWARD_POINTS})">Longest Road</th>
-              <th title="Largest Army (+${AWARD_POINTS})">Largest Army</th>
+              ${AWARDS.map((award) => `<th title="${award.label} (+${AWARD_POINTS})">${award.label}</th>`).join('')}
             </tr>
           </thead>
           <tbody>
