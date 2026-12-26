@@ -16,6 +16,7 @@ const FILES = {
   rolls: 'rolls.json',
   winners: 'winners.json',
   games: 'games.json',
+  rules: 'rules.json',
 };
 
 function ensureDataDir() {
@@ -44,6 +45,7 @@ function defaultData(filename) {
     'rolls.json': { rolls: [] },
     'winners.json': { winners: [] },
     'games.json': { currentGameId: null, games: [] },
+    'rules.json': { rules: [] },
   };
   return defaults[filename] || {};
 }
@@ -469,6 +471,155 @@ app.delete('/api/games/:id', (req, res) => {
   winnersData.winners = winnersData.winners.filter((winner) => winner.gameId !== req.params.id);
   writeJson(FILES.winners, winnersData);
 
+  res.json({ ok: true });
+});
+
+// --- Constitution / House Rules ---
+
+app.get('/api/rules', (req, res) => {
+  res.json(readJson(FILES.rules));
+});
+
+app.post('/api/rules', (req, res) => {
+  const { title, body, proposedById, waitingDays } = req.body || {};
+  if (!title || typeof title !== 'string' || !title.trim()) {
+    return res.status(400).json({ error: 'Rule title is required' });
+  }
+  if (!body || typeof body !== 'string' || !body.trim()) {
+    return res.status(400).json({ error: 'Rule wording is required' });
+  }
+
+  let days = 7;
+  if (waitingDays !== undefined && waitingDays !== null && waitingDays !== '') {
+    const parsed = Number(waitingDays);
+    if (!Number.isInteger(parsed) || parsed < 0 || parsed > 365) {
+      return res.status(400).json({ error: 'Waiting period must be a whole number of days from 0 to 365' });
+    }
+    days = parsed;
+  }
+
+  let proposer = null;
+  if (proposedById !== undefined && proposedById !== null && proposedById !== '') {
+    if (typeof proposedById !== 'string') {
+      return res.status(400).json({ error: 'Invalid proposer' });
+    }
+    const trimmedId = proposedById.trim();
+    if (trimmedId) {
+      proposer = readJson(FILES.players).players.find((p) => p.id === trimmedId) || null;
+      if (!proposer) {
+        return res.status(400).json({ error: 'Proposer must be a known player' });
+      }
+    }
+  }
+
+  const proposedAt = new Date().toISOString();
+  const eligibleAt = new Date(Date.parse(proposedAt) + days * 86400000).toISOString();
+  const data = readJson(FILES.rules);
+  if (!Array.isArray(data.rules)) data.rules = [];
+
+  const rule = {
+    id: newId(),
+    articleNumber: null,
+    title: title.trim(),
+    body: body.trim(),
+    proposedById: proposer ? proposer.id : null,
+    proposedByName: proposer ? proposer.name : null,
+    waitingDays: days,
+    proposedAt,
+    eligibleAt,
+    status: 'proposed',
+    votes: {},
+    decidedAt: null,
+    repealedAt: null,
+  };
+
+  data.rules.push(rule);
+  writeJson(FILES.rules, data);
+  res.status(201).json(rule);
+});
+
+app.put('/api/rules/:id/vote', (req, res) => {
+  const { playerId, vote } = req.body || {};
+  const data = readJson(FILES.rules);
+  const rule = (data.rules || []).find((r) => r.id === req.params.id);
+  if (!rule) return res.status(404).json({ error: 'Rule not found' });
+  if (rule.status !== 'proposed') {
+    return res.status(400).json({ error: 'Voting is only open for proposed rules' });
+  }
+  if (!playerId || typeof playerId !== 'string') {
+    return res.status(400).json({ error: 'Player is required' });
+  }
+  const player = readJson(FILES.players).players.find((p) => p.id === playerId.trim());
+  if (!player) return res.status(404).json({ error: 'Player not found' });
+  if (vote !== 'yes' && vote !== 'no' && vote !== null) {
+    return res.status(400).json({ error: 'Vote must be yes, no, or null' });
+  }
+
+  if (!rule.votes || typeof rule.votes !== 'object') rule.votes = {};
+  const existing = rule.votes[player.id];
+  if (vote === null || (existing && existing.vote === vote)) {
+    delete rule.votes[player.id];
+  } else {
+    rule.votes[player.id] = {
+      vote,
+      playerName: player.name,
+      votedAt: new Date().toISOString(),
+    };
+  }
+
+  writeJson(FILES.rules, data);
+  res.json(rule);
+});
+
+app.patch('/api/rules/:id/status', (req, res) => {
+  const { status } = req.body || {};
+  const data = readJson(FILES.rules);
+  const rule = (data.rules || []).find((r) => r.id === req.params.id);
+  if (!rule) return res.status(404).json({ error: 'Rule not found' });
+
+  if (status === 'approved') {
+    if (rule.status !== 'proposed') {
+      return res.status(400).json({ error: 'Only proposed rules can be approved' });
+    }
+    if (Date.now() < Date.parse(rule.eligibleAt)) {
+      return res.status(400).json({ error: 'Waiting period has not passed yet' });
+    }
+    const maxArticle = (data.rules || []).reduce(
+      (max, r) => (typeof r.articleNumber === 'number' && r.articleNumber > max ? r.articleNumber : max),
+      0
+    );
+    rule.articleNumber = maxArticle + 1;
+    rule.status = 'approved';
+    rule.decidedAt = new Date().toISOString();
+  } else if (status === 'rejected') {
+    if (rule.status !== 'proposed') {
+      return res.status(400).json({ error: 'Only proposed rules can be rejected' });
+    }
+    rule.status = 'rejected';
+    rule.decidedAt = new Date().toISOString();
+  } else if (status === 'repealed') {
+    if (rule.status !== 'approved') {
+      return res.status(400).json({ error: 'Only active rules can be repealed' });
+    }
+    rule.status = 'repealed';
+    rule.repealedAt = new Date().toISOString();
+  } else {
+    return res.status(400).json({ error: 'Status must be approved, rejected, or repealed' });
+  }
+
+  writeJson(FILES.rules, data);
+  res.json(rule);
+});
+
+app.delete('/api/rules/:id', (req, res) => {
+  const data = readJson(FILES.rules);
+  const idx = (data.rules || []).findIndex((r) => r.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ error: 'Rule not found' });
+  if (data.rules[idx].status !== 'proposed') {
+    return res.status(400).json({ error: 'Only proposed rules can be deleted' });
+  }
+  data.rules.splice(idx, 1);
+  writeJson(FILES.rules, data);
   res.json({ ok: true });
 });
 

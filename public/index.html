@@ -40,6 +40,7 @@
       <button type="button" class="btn" id="openGame">Game</button>
       <button type="button" class="btn" id="openPlayers">Players</button>
       <button type="button" class="btn" id="openPastGames">Past Games</button>
+      <button type="button" class="btn constitution-btn" id="openConstitution">Constitution<span class="constitution-badge" id="constitutionBadge" hidden>0</span></button>
     </div>
   </header>
 
@@ -347,6 +348,69 @@
             <button type="submit" class="btn btn-primary">Save</button>
           </div>
         </form>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal" id="constitutionModal" hidden>
+    <div class="modal-backdrop" id="constitutionBackdrop"></div>
+    <div class="modal-dialog constitution-dialog" role="dialog" aria-labelledby="constitutionTitle" aria-modal="true">
+      <div class="modal-header">
+        <h2 id="constitutionTitle">House Constitution</h2>
+        <button type="button" class="modal-close" id="closeConstitution" aria-label="Close">&times;</button>
+      </div>
+      <div class="constitution-tabs" role="tablist">
+        <button type="button" class="constitution-tab active" role="tab" aria-selected="true" data-tab="active" id="constitutionTabActive">
+          Active Constitution <span class="tab-count" id="countActiveRules">0</span>
+        </button>
+        <button type="button" class="constitution-tab" role="tab" aria-selected="false" data-tab="proposed" id="constitutionTabProposed">
+          Proposed <span class="tab-count" id="countProposedRules">0</span>
+        </button>
+        <button type="button" class="constitution-tab" role="tab" aria-selected="false" data-tab="archive" id="constitutionTabArchive">
+          Archive <span class="tab-count" id="countArchiveRules">0</span>
+        </button>
+      </div>
+      <div class="modal-body constitution-body">
+        <div class="constitution-panel" id="constitutionActivePanel" role="tabpanel">
+          <div class="rules-list" id="activeRulesList"></div>
+        </div>
+
+        <div class="constitution-panel" id="constitutionProposedPanel" role="tabpanel" hidden>
+          <form id="proposeRuleForm" class="propose-rule-form">
+            <div class="propose-form-header">Propose a New Rule</div>
+            <label class="propose-field">
+              <span>Title</span>
+              <input type="text" id="ruleTitle" placeholder="e.g., Friendly Robber until 3 VP" maxlength="120" required>
+            </label>
+            <label class="propose-field">
+              <span>Rule Wording</span>
+              <textarea id="ruleBody" rows="3" placeholder="Write the exact rule text to vote on…" required></textarea>
+            </label>
+            <div class="propose-row">
+              <label class="propose-field">
+                <span>Proposed by</span>
+                <select id="ruleProposer">
+                  <option value="">Select player (optional)…</option>
+                </select>
+              </label>
+              <label class="propose-field propose-days-field">
+                <span>Waiting period (days)</span>
+                <div class="propose-days-input">
+                  <input type="number" id="ruleWaitingDays" min="0" max="365" value="7" required>
+                  <span class="propose-hint">0 = ready now</span>
+                </div>
+              </label>
+              <div class="propose-submit-wrap">
+                <button type="submit" class="btn btn-primary">Propose Rule</button>
+              </div>
+            </div>
+          </form>
+          <div class="rules-list" id="proposedRulesList"></div>
+        </div>
+
+        <div class="constitution-panel" id="constitutionArchivePanel" role="tabpanel" hidden>
+          <div class="rules-list" id="archiveRulesList"></div>
+        </div>
       </div>
     </div>
   </div>

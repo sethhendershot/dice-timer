@@ -29,6 +29,8 @@
   let rolls = [];
   let winners = [];
   let games = [];
+  let rules = [];
+  let constitutionTab = 'active';
   const DEFAULT_POINT_GOAL = 21;
 
   let currentGameId = null;
@@ -230,6 +232,349 @@
     renderChartGameOptions();
   }
 
+  // --- Constitution / House Rules ---
+
+  async function loadRules() {
+    const data = await api('/api/rules');
+    rules = Array.isArray(data.rules) ? data.rules : [];
+    updateConstitutionBadge();
+    renderConstitution();
+  }
+
+  function isRuleEligible(rule) {
+    return Date.now() >= Date.parse(rule.eligibleAt);
+  }
+
+  function formatShortDate(iso) {
+    if (!iso) return '—';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '—';
+    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  }
+
+  function formatTimeRemaining(eligibleAt) {
+    const ms = Date.parse(eligibleAt) - Date.now();
+    if (ms <= 0) return 'Ready now';
+    const totalMinutes = Math.ceil(ms / 60000);
+    const days = Math.floor(totalMinutes / 1440);
+    const hours = Math.floor((totalMinutes % 1440) / 60);
+    const mins = totalMinutes % 60;
+    if (days > 0) return `${days}d ${hours}h`;
+    if (hours > 0) return `${hours}h ${mins}m`;
+    return `${mins}m`;
+  }
+
+  function summarizeRuleVotes(rule) {
+    const votesObj = rule.votes && typeof rule.votes === 'object' ? rule.votes : {};
+    const yesNames = [];
+    const noNames = [];
+    Object.values(votesObj).forEach((entry) => {
+      if (!entry) return;
+      if (entry.vote === 'yes') yesNames.push(entry.playerName || 'Player');
+      else if (entry.vote === 'no') noNames.push(entry.playerName || 'Player');
+    });
+    const pendingCount = players.filter((p) => !votesObj[p.id]).length;
+    return { yes: yesNames.length, no: noNames.length, yesNames, noNames, pendingCount };
+  }
+
+  function formatVoteSummaryHtml(rule, showPending) {
+    const s = summarizeRuleVotes(rule);
+    const parts = [
+      `<span class="vote-tally-yes">${s.yes} Yes</span>`,
+      `<span class="vote-tally-no">${s.no} No</span>`,
+    ];
+    if (showPending && players.length > 0) {
+      parts.push(`<span class="vote-tally-pending">${s.pendingCount} Pending</span>`);
+    }
+    const detailParts = [];
+    if (s.yesNames.length) detailParts.push(`Yes: ${escapeHtml(s.yesNames.join(', '))}`);
+    if (s.noNames.length) detailParts.push(`No: ${escapeHtml(s.noNames.join(', '))}`);
+    const details = detailParts.length
+      ? `<span class="vote-tally-names">(${detailParts.join(' · ')})</span>`
+      : '';
+    return `<span class="vote-tally">${parts.join(' · ')} ${details}</span>`;
+  }
+
+  function updateConstitutionBadge() {
+    const badge = $('constitutionBadge');
+    if (!badge) return;
+    const readyCount = rules.filter((r) => r.status === 'proposed' && isRuleEligible(r)).length;
+    badge.textContent = String(readyCount);
+    badge.hidden = readyCount === 0;
+  }
+
+  function setConstitutionTab(tab) {
+    constitutionTab = tab;
+    const tabs = [
+      { key: 'active', btn: 'constitutionTabActive', panel: 'constitutionActivePanel' },
+      { key: 'proposed', btn: 'constitutionTabProposed', panel: 'constitutionProposedPanel' },
+      { key: 'archive', btn: 'constitutionTabArchive', panel: 'constitutionArchivePanel' },
+    ];
+    tabs.forEach(({ key, btn, panel }) => {
+      const isSelected = key === tab;
+      const btnEl = $(btn);
+      const panelEl = $(panel);
+      if (btnEl) {
+        btnEl.classList.toggle('active', isSelected);
+        btnEl.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+      }
+      if (panelEl) panelEl.hidden = !isSelected;
+    });
+  }
+
+  function openConstitutionModal() {
+    setConstitutionTab(constitutionTab);
+    renderConstitution();
+    $('constitutionModal').hidden = false;
+  }
+
+  function closeConstitutionModal() {
+    $('constitutionModal').hidden = true;
+  }
+
+  function renderConstitution() {
+    const activeListEl = $('activeRulesList');
+    const proposedListEl = $('proposedRulesList');
+    const archiveListEl = $('archiveRulesList');
+    if (!activeListEl || !proposedListEl || !archiveListEl) return;
+
+    const active = rules
+      .filter((r) => r.status === 'approved')
+      .sort((a, b) => (a.articleNumber || 0) - (b.articleNumber || 0));
+    const proposed = rules
+      .filter((r) => r.status === 'proposed')
+      .sort((a, b) => Date.parse(b.proposedAt) - Date.parse(a.proposedAt));
+    const archived = rules
+      .filter((r) => r.status === 'rejected' || r.status === 'repealed')
+      .sort((a, b) => Date.parse(b.repealedAt || b.decidedAt || b.proposedAt) - Date.parse(a.repealedAt || a.decidedAt || a.proposedAt));
+
+    $('countActiveRules').textContent = String(active.length);
+    $('countProposedRules').textContent = String(proposed.length);
+    $('countArchiveRules').textContent = String(archived.length);
+
+    // 1. Active Constitution
+    if (active.length === 0) {
+      activeListEl.innerHTML = '<p class="empty-state constitution-empty">No approved articles yet. Propose a rule in the Proposed tab to get started.</p>';
+    } else {
+      activeListEl.innerHTML = active.map((rule) => {
+        const proposerText = rule.proposedByName ? `Proposed by ${escapeHtml(rule.proposedByName)}` : 'House proposal';
+        return `
+          <article class="rule-card rule-card-active">
+            <div class="rule-card-head">
+              <div class="rule-card-title-row">
+                <span class="article-badge">Article ${rule.articleNumber}</span>
+                <h3 class="rule-title">${escapeHtml(rule.title)}</h3>
+              </div>
+              <button type="button" class="btn btn-sm btn-danger-ghost" data-rule-action="repeal" data-rule-id="${escapeAttr(rule.id)}">Repeal</button>
+            </div>
+            <p class="rule-body">${escapeHtml(rule.body)}</p>
+            <div class="rule-meta">
+              <span>${proposerText}</span>
+              <span>Approved ${formatShortDate(rule.decidedAt)}</span>
+              ${formatVoteSummaryHtml(rule, false)}
+            </div>
+          </article>
+        `;
+      }).join('');
+    }
+
+    // 2. Proposed Rules
+    if (proposed.length === 0) {
+      proposedListEl.innerHTML = '<p class="empty-state constitution-empty">No pending rule proposals. Use the form above to propose a house rule.</p>';
+    } else {
+      proposedListEl.innerHTML = proposed.map((rule) => {
+        const eligible = isRuleEligible(rule);
+        const statusPill = eligible
+          ? '<span class="rule-status-pill rule-status-ready">Ready for decision</span>'
+          : `<span class="rule-status-pill rule-status-locked">Unlocks in ${escapeHtml(formatTimeRemaining(rule.eligibleAt))} · ${formatShortDate(rule.eligibleAt)}</span>`;
+        const proposerText = rule.proposedByName ? `Proposed by ${escapeHtml(rule.proposedByName)}` : 'House proposal';
+        const waitText = rule.waitingDays === 0 ? 'No wait' : `${rule.waitingDays}-day wait`;
+        const votesObj = rule.votes && typeof rule.votes === 'object' ? rule.votes : {};
+
+        const playerRows = players.map((p) => {
+          const current = votesObj[p.id]?.vote || null;
+          return `
+            <div class="vote-player-chip">
+              <span class="vote-player-name">${escapeHtml(p.name)}</span>
+              <div class="vote-btn-group">
+                <button type="button" class="vote-btn vote-yes${current === 'yes' ? ' active' : ''}" data-rule-vote="yes" data-rule-id="${escapeAttr(rule.id)}" data-player-id="${escapeAttr(p.id)}" aria-pressed="${current === 'yes' ? 'true' : 'false'}">Yes</button>
+                <button type="button" class="vote-btn vote-no${current === 'no' ? ' active' : ''}" data-rule-vote="no" data-rule-id="${escapeAttr(rule.id)}" data-player-id="${escapeAttr(p.id)}" aria-pressed="${current === 'no' ? 'true' : 'false'}">No</button>
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        const formerVoterChips = Object.entries(votesObj)
+          .filter(([pid]) => !players.some((p) => p.id === pid))
+          .map(([, v]) => `
+            <div class="vote-player-chip vote-player-former">
+              <span class="vote-player-name">${escapeHtml(v.playerName || 'Former player')}</span>
+              <span class="vote-former-tag vote-former-${v.vote === 'yes' ? 'yes' : 'no'}">${v.vote === 'yes' ? 'Yes' : 'No'}</span>
+            </div>
+          `).join('');
+
+        const approveAttr = eligible
+          ? ''
+          : ` disabled title="Available once the waiting period passes (${formatShortDate(rule.eligibleAt)})"`;
+
+        return `
+          <article class="rule-card rule-card-proposed">
+            <div class="rule-card-head">
+              <div class="rule-card-title-row">
+                <h3 class="rule-title">${escapeHtml(rule.title)}</h3>
+              </div>
+              ${statusPill}
+            </div>
+            <p class="rule-body">${escapeHtml(rule.body)}</p>
+            <div class="rule-meta">
+              <span>${proposerText}</span>
+              <span>Proposed ${formatShortDate(rule.proposedAt)}</span>
+              <span>${waitText}</span>
+            </div>
+            <div class="rule-votes-section">
+              <div class="rule-votes-header">
+                <span class="rule-votes-label">Votes</span>
+                ${formatVoteSummaryHtml(rule, true)}
+              </div>
+              ${players.length === 0 && !formerVoterChips
+                ? '<p class="rule-votes-empty">Add players in Players to record votes.</p>'
+                : `<div class="vote-grid">${playerRows}${formerVoterChips}</div>`}
+            </div>
+            <div class="rule-card-actions">
+              <button type="button" class="btn btn-sm btn-success" data-rule-action="approve" data-rule-id="${escapeAttr(rule.id)}"${approveAttr}>Approve</button>
+              <button type="button" class="btn btn-sm" data-rule-action="reject" data-rule-id="${escapeAttr(rule.id)}">Reject</button>
+              <button type="button" class="btn btn-sm btn-danger-ghost rule-delete-btn" data-rule-action="delete" data-rule-id="${escapeAttr(rule.id)}">Delete</button>
+            </div>
+          </article>
+        `;
+      }).join('');
+    }
+
+    // 3. Archive
+    if (archived.length === 0) {
+      archiveListEl.innerHTML = '<p class="empty-state constitution-empty">No rejected or repealed rules.</p>';
+    } else {
+      archiveListEl.innerHTML = archived.map((rule) => {
+        const isRepealed = rule.status === 'repealed';
+        const statusBadge = isRepealed
+          ? '<span class="rule-status-pill rule-status-repealed">Repealed</span>'
+          : '<span class="rule-status-pill rule-status-rejected">Rejected</span>';
+        const articleHtml = typeof rule.articleNumber === 'number'
+          ? `<span class="article-badge article-badge-muted">Article ${rule.articleNumber}</span>`
+          : '';
+        const dateText = isRepealed
+          ? `Repealed ${formatShortDate(rule.repealedAt)}`
+          : `Rejected ${formatShortDate(rule.decidedAt)}`;
+        const proposerText = rule.proposedByName ? `Proposed by ${escapeHtml(rule.proposedByName)}` : 'House proposal';
+        return `
+          <article class="rule-card rule-card-archive">
+            <div class="rule-card-head">
+              <div class="rule-card-title-row">
+                ${articleHtml}
+                <h3 class="rule-title">${escapeHtml(rule.title)}</h3>
+              </div>
+              ${statusBadge}
+            </div>
+            <p class="rule-body">${escapeHtml(rule.body)}</p>
+            <div class="rule-meta">
+              <span>${proposerText}</span>
+              <span>${dateText}</span>
+              ${formatVoteSummaryHtml(rule, false)}
+            </div>
+          </article>
+        `;
+      }).join('');
+    }
+  }
+
+  async function handleProposeRule(e) {
+    e.preventDefault();
+    const title = $('ruleTitle').value.trim();
+    const body = $('ruleBody').value.trim();
+    const proposedById = $('ruleProposer').value || null;
+    const waitingDaysRaw = $('ruleWaitingDays').value;
+    const waitingDays = waitingDaysRaw === '' ? 7 : Number(waitingDaysRaw);
+
+    if (!title || !body) {
+      showToast('Enter both a title and rule wording', 'error');
+      return;
+    }
+    try {
+      await api('/api/rules', {
+        method: 'POST',
+        body: JSON.stringify({ title, body, proposedById, waitingDays }),
+      });
+      $('ruleTitle').value = '';
+      $('ruleBody').value = '';
+      $('ruleWaitingDays').value = '7';
+      await loadRules();
+      showToast('Rule proposed');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+
+  async function handleConstitutionClick(e) {
+    const voteBtn = e.target.closest('[data-rule-vote]');
+    if (voteBtn) {
+      const ruleId = voteBtn.dataset.ruleId;
+      const playerId = voteBtn.dataset.playerId;
+      const vote = voteBtn.dataset.ruleVote;
+      try {
+        await api(`/api/rules/${encodeURIComponent(ruleId)}/vote`, {
+          method: 'PUT',
+          body: JSON.stringify({ playerId, vote }),
+        });
+        await loadRules();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+      return;
+    }
+
+    const actionBtn = e.target.closest('[data-rule-action]');
+    if (!actionBtn || actionBtn.disabled) return;
+    const action = actionBtn.dataset.ruleAction;
+    const ruleId = actionBtn.dataset.ruleId;
+    const rule = rules.find((r) => r.id === ruleId);
+    if (!rule) return;
+
+    try {
+      if (action === 'approve') {
+        const updated = await api(`/api/rules/${encodeURIComponent(ruleId)}/status`, {
+          method: 'PATCH',
+          body: JSON.stringify({ status: 'approved' }),
+        });
+        await loadRules();
+        showToast(`Approved as Article ${updated.articleNumber}`);
+      } else if (action === 'reject') {
+        await api(`/api/rules/${encodeURIComponent(ruleId)}/status`, {
+          method: 'PATCH',
+          body: JSON.stringify({ status: 'rejected' }),
+        });
+        await loadRules();
+        showToast('Proposal rejected');
+      } else if (action === 'repeal') {
+        if (!confirm(`Repeal Article ${rule.articleNumber}: "${rule.title}"?`)) return;
+        await api(`/api/rules/${encodeURIComponent(ruleId)}/status`, {
+          method: 'PATCH',
+          body: JSON.stringify({ status: 'repealed' }),
+        });
+        await loadRules();
+        showToast(`Article ${rule.articleNumber} repealed`);
+      } else if (action === 'delete') {
+        if (!confirm(`Delete proposal "${rule.title}"?`)) return;
+        await api(`/api/rules/${encodeURIComponent(ruleId)}`, {
+          method: 'DELETE',
+        });
+        await loadRules();
+        showToast('Proposal deleted');
+      }
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+
   async function loadGames() {
     const data = await api('/api/games');
     games = data.games;
@@ -280,6 +625,13 @@
     const calledBy = $('rollCalledBy').value;
     $('rollCalledBy').innerHTML = `<option value="">Select who called it…</option>${options}`;
     if (players.some((p) => p.id === calledBy)) $('rollCalledBy').value = calledBy;
+    const ruleProposerEl = $('ruleProposer');
+    if (ruleProposerEl) {
+      const prevProposer = ruleProposerEl.value;
+      ruleProposerEl.innerHTML = `<option value="">Select player (optional)…</option>${options}`;
+      if (players.some((p) => p.id === prevProposer)) ruleProposerEl.value = prevProposer;
+    }
+    renderConstitution();
   }
 
   function syncCalledByField(checkboxId, fieldId, selectId) {
@@ -2034,6 +2386,21 @@
     $('closeGameRolls').addEventListener('click', closeGameRollsModal);
     $('gameRollsBackdrop').addEventListener('click', closeGameRollsModal);
 
+    $('openConstitution').addEventListener('click', openConstitutionModal);
+    $('closeConstitution').addEventListener('click', closeConstitutionModal);
+    $('constitutionBackdrop').addEventListener('click', closeConstitutionModal);
+    $('proposeRuleForm').addEventListener('submit', handleProposeRule);
+    $('constitutionModal').addEventListener('click', handleConstitutionClick);
+    document.querySelectorAll('.constitution-tab').forEach((btn) => {
+      btn.addEventListener('click', () => setConstitutionTab(btn.dataset.tab));
+    });
+    setInterval(() => {
+      updateConstitutionBadge();
+      if (!$('constitutionModal').hidden && constitutionTab === 'proposed') {
+        renderConstitution();
+      }
+    }, 30000);
+
     $('openPastGames').addEventListener('click', openPastGamesModal);
     $('closePastGames').addEventListener('click', closePastGamesModal);
     $('pastGamesBackdrop').addEventListener('click', closePastGamesModal);
@@ -2045,6 +2412,7 @@
       else if (!$('gameModal').hidden) closeGameModal();
       else if (!$('playersModal').hidden) closePlayersModal();
       else if (!$('pastGamesModal').hidden) closePastGamesModal();
+      else if (!$('constitutionModal').hidden) closeConstitutionModal();
     });
   }
 
@@ -2056,7 +2424,7 @@
     resetTimer();
 
     try {
-      await Promise.all([loadPlayers(), loadRolls(), loadWinners(), loadGames()]);
+      await Promise.all([loadPlayers(), loadRolls(), loadWinners(), loadGames(), loadRules()]);
       renderTurnOrder();
       renderChartGameOptions();
       renderScoreboard();
