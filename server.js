@@ -440,6 +440,51 @@ app.patch('/api/games/:id/order', (req, res) => {
   res.json(game);
 });
 
+app.put('/api/games/:id/winner', (req, res) => {
+  const body = req.body || {};
+  const playerId = typeof body.playerId === 'string' ? body.playerId.trim() : '';
+  if (!playerId) {
+    return res.status(400).json({ error: 'Player is required' });
+  }
+  const gamesData = readJson(FILES.games);
+  const game = gamesData.games.find((entry) => entry.id === req.params.id);
+  if (!game) {
+    return res.status(404).json({ error: 'Game not found' });
+  }
+  const playersData = readJson(FILES.players);
+  const matchedPlayer = playersData.players.find((entry) => entry.id === playerId);
+  const suppliedName = typeof body.playerName === 'string' ? body.playerName.trim() : '';
+  const playerName = suppliedName || (matchedPlayer ? matchedPlayer.name : '');
+  if (!playerName) {
+    return res.status(400).json({ error: 'Player is required' });
+  }
+
+  const winnersData = readJson(FILES.winners);
+  const existing = winnersData.winners.find((entry) => entry.gameId === game.id);
+  if (existing) {
+    existing.playerId = playerId;
+    existing.playerName = playerName;
+    existing.winnerHadKnight = body.winnerHadKnight === true;
+    winnersData.winners = winnersData.winners.filter(
+      (entry) => entry.gameId !== game.id || entry === existing
+    );
+    writeJson(FILES.winners, winnersData);
+    return res.status(200).json(existing);
+  }
+
+  const winner = {
+    id: newId(),
+    playerId,
+    playerName,
+    gameId: game.id,
+    winnerHadKnight: body.winnerHadKnight === true,
+    timestamp: game.endedAt || new Date().toISOString(),
+  };
+  winnersData.winners.push(winner);
+  writeJson(FILES.winners, winnersData);
+  return res.status(201).json(winner);
+});
+
 app.patch('/api/games/:id/end', (req, res) => {
   const data = readJson(FILES.games);
   const game = data.games.find((g) => g.id === req.params.id);

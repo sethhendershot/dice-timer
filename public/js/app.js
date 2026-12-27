@@ -38,6 +38,7 @@
   let draftPointGoal = DEFAULT_POINT_GOAL;
   let gameClockInterval = null;
   let selectedPastGameId = null;
+  let editingPastGameWinnerId = null;
   let editingRollId = null;
 
   const STARTING_SETTLEMENTS = 2;
@@ -1087,6 +1088,71 @@
     });
   }
 
+  function renderPastGameWinnerSection(game, winner) {
+    const isEditing = !winner || editingPastGameWinnerId === game.id;
+    if (!isEditing) {
+      return `
+        <div class="past-game-winner-row">
+          <div class="past-game-winner"><span class="trophy">&#9733;</span> Winner: <strong>${escapeHtml(winner.playerName)}</strong>${winner.winnerHadKnight === true ? ' <span class="knight-badge" title="Winner had played a knight">&#9822; Knight</span>' : ''}</div>
+          <button type="button" class="btn btn-sm past-game-winner-change" id="changePastGameWinner">Change</button>
+        </div>
+      `;
+    }
+
+    const hasMissingPlayer = winner && !players.some((p) => p.id === winner.playerId);
+    const options = [
+      '<option value="">Select winner&hellip;</option>',
+      ...(hasMissingPlayer
+        ? [`<option value="${escapeHtml(winner.playerId)}" selected>${escapeHtml(winner.playerName)}</option>`]
+        : []),
+      ...players.map(
+        (p) => `<option value="${escapeHtml(p.id)}"${winner && winner.playerId === p.id ? ' selected' : ''}>${escapeHtml(p.name)}</option>`
+      ),
+    ].join('');
+
+    return `
+      <div class="past-game-winner-editor">
+        ${winner
+          ? '<div class="past-game-winner-prompt">Update winner for this game</div>'
+          : '<div class="past-game-winner-prompt">No winner recorded for this game</div>'}
+        <form id="pastGameWinnerForm" class="past-game-winner-form">
+          <select id="pastGameWinnerPlayer" aria-label="Select winner">${options}</select>
+          <label class="checkbox-label past-game-winner-knight">
+            <input type="checkbox" id="pastGameWinnerHadKnight"${winner && winner.winnerHadKnight === true ? ' checked' : ''} />
+            <span>Winner had played a knight</span>
+          </label>
+          <div class="past-game-winner-actions">
+            <button type="submit" class="btn btn-accent btn-sm" id="pastGameWinnerSubmit">${winner ? 'Save Winner' : 'Record Winner'}</button>
+            ${winner ? '<button type="button" class="btn btn-sm" id="pastGameWinnerCancel">Cancel</button>' : ''}
+          </div>
+        </form>
+      </div>
+    `;
+  }
+
+  async function savePastGameWinner(gameId, playerId, playerName, winnerHadKnight) {
+    const saved = await api(`/api/games/${gameId}/winner`, {
+      method: 'PUT',
+      body: JSON.stringify({ playerId, playerName, winnerHadKnight }),
+    });
+    const idx = winners.findIndex((w) => w.gameId === gameId);
+    const hadWinner = idx !== -1;
+    if (hadWinner) {
+      winners[idx] = saved;
+      for (let i = winners.length - 1; i > idx; i--) {
+        if (winners[i].gameId === gameId) winners.splice(i, 1);
+      }
+    } else {
+      winners.push(saved);
+    }
+    editingPastGameWinnerId = null;
+    renderPastGamesList();
+    renderPastGameDetail(gameId);
+    renderWinnerHistory();
+    renderChartGameOptions();
+    showToast(hadWinner ? `Winner updated to ${saved.playerName}!` : `${saved.playerName} recorded as winner!`);
+  }
+
   function renderPastGameDetail(gameId) {
     const detail = $('pastGameDetail');
     const game = games.find((g) => g.id === gameId);
@@ -1116,9 +1182,7 @@
       </div>
       <h4 class="past-game-subheading">Points</h4>
       ${renderStandingsTable(game)}
-      ${winner
-        ? `<div class="past-game-winner"><span class="trophy">&#9733;</span> Winner: <strong>${escapeHtml(winner.playerName)}</strong>${winner.winnerHadKnight === true ? ' <span class="knight-badge" title="Winner had played a knight">&#9822; Knight</span>' : ''}</div>`
-        : '<p class="empty-state">No winner recorded for this game</p>'}
+      ${renderPastGameWinnerSection(game, winner)}
       <div class="game-rolls-table-wrap">
         <table class="game-rolls-table">
           <thead>
@@ -1143,11 +1207,46 @@
     detail.querySelector('#deletePastGame').addEventListener('click', () => {
       deleteGame(game.id).catch((err) => showToast(err.message, 'error'));
     });
+    const changeWinnerBtn = detail.querySelector('#changePastGameWinner');
+    if (changeWinnerBtn) {
+      changeWinnerBtn.addEventListener('click', () => {
+        editingPastGameWinnerId = game.id;
+        renderPastGameDetail(game.id);
+      });
+    }
+    const cancelWinnerBtn = detail.querySelector('#pastGameWinnerCancel');
+    if (cancelWinnerBtn) {
+      cancelWinnerBtn.addEventListener('click', () => {
+        editingPastGameWinnerId = null;
+        renderPastGameDetail(game.id);
+      });
+    }
+    const pastWinnerForm = detail.querySelector('#pastGameWinnerForm');
+    if (pastWinnerForm) {
+      pastWinnerForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const select = detail.querySelector('#pastGameWinnerPlayer');
+        const playerId = select.value;
+        if (!playerId) {
+          showToast('Select a player first', 'error');
+          return;
+        }
+        const playerName = select.options[select.selectedIndex].text;
+        const winnerHadKnight = detail.querySelector('#pastGameWinnerHadKnight').checked;
+        const submitBtn = detail.querySelector('#pastGameWinnerSubmit');
+        if (submitBtn) submitBtn.disabled = true;
+        savePastGameWinner(game.id, playerId, playerName, winnerHadKnight).catch((err) => {
+          if (submitBtn) submitBtn.disabled = false;
+          showToast(err.message, 'error');
+        });
+      });
+    }
     bindRollDeleteButtons(detail);
   }
 
   function selectPastGame(gameId) {
     selectedPastGameId = gameId;
+    editingPastGameWinnerId = null;
     renderPastGamesList();
     renderPastGameDetail(gameId);
   }
@@ -1169,6 +1268,7 @@
   }
 
   function closePastGamesModal() {
+    editingPastGameWinnerId = null;
     $('pastGamesModal').hidden = true;
     releaseModalScroll();
   }
