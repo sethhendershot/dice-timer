@@ -43,11 +43,10 @@
   const STARTING_SETTLEMENTS = 2;
   // House rules allow extra pieces, so there are no piece-count limits.
   const MAX_GAME_COUNT = 999;
-  const AWARD_POINTS = 2;
   const AWARDS = [
-    { key: 'longestRoad', field: 'longestRoadPlayerId', label: 'Longest Road', short: 'LR' },
-    { key: 'largestArmy', field: 'largestArmyPlayerId', label: 'Largest Army', short: 'LA' },
-    { key: 'coastToCoast', field: 'coastToCoastPlayerId', label: 'Coast to Coast', short: 'C2C' },
+    { key: 'longestRoad', field: 'longestRoadPlayerId', label: 'Longest Road', short: 'LR', points: 2 },
+    { key: 'largestArmy', field: 'largestArmyPlayerId', label: 'Largest Army', short: 'LA', points: 2 },
+    { key: 'coastToCoast', field: 'coastToCoastPlayerId', label: 'Coast to Coast', short: 'C2C', points: 1 },
   ];
   let rollChart = null;
 
@@ -766,7 +765,8 @@
       const cities = citiesBuilt;
       const awards = AWARDS.filter((award) => game[award.field] === player.id);
       const buildPoints = STARTING_SETTLEMENTS + settlementsBuilt + citiesBuilt;
-      const points = buildPoints + awards.length * AWARD_POINTS + victoryPoints;
+      const awardPoints = awards.reduce((sum, award) => sum + award.points, 0);
+      const points = buildPoints + awardPoints + victoryPoints;
 
       const warnings = [];
       if (cityWithoutSettlement) warnings.push('a city was built with no settlement to upgrade');
@@ -816,11 +816,11 @@
           <thead>
             <tr>
               <th>Player</th>
-              <th title="Settlements, cities and victory point cards, plus 2 for each award">Points</th>
+              <th title="Settlements, cities, victory point cards, and awards">Points</th>
               <th title="Settlements on the board">Settl.</th>
               <th>Cities</th>
               <th title="Victory point cards">VP</th>
-              ${AWARDS.map((award) => `<th title="${award.label} (+${AWARD_POINTS})">${award.label}</th>`).join('')}
+              ${AWARDS.map((award) => `<th title="${award.label} (+${award.points})">${award.label}</th>`).join('')}
             </tr>
           </thead>
           <tbody>
